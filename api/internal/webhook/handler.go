@@ -56,6 +56,10 @@ func (h *Handler) Ingest(w http.ResponseWriter, r *http.Request) {
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
+	if !payloadIsObject(payload) {
+		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "payload must be a json object")
+		return
+	}
 
 	userID, err := h.store.UserIDByRef(r.Context(), userRef)
 	if errors.Is(err, events.ErrUnknownUserRef) {
@@ -86,4 +90,12 @@ func (h *Handler) Ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, ev)
+}
+
+func payloadIsObject(payload json.RawMessage) bool {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &obj); err != nil {
+		return false
+	}
+	return obj != nil
 }

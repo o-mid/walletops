@@ -111,6 +111,19 @@ func TestWebhookIngest(t *testing.T) {
 			t.Fatalf("status=%d body=%s", status, resp)
 		}
 	})
+
+	t.Run("array_payload", func(t *testing.T) {
+		bad := []byte(fmt.Sprintf(`{
+			"idempotency_key": "evt_array_%d",
+			"type": "balance_drop",
+			"user_ref": %q,
+			"payload": ["not","an","object"]
+		}`, time.Now().UnixNano(), userRef))
+		status, resp := postWebhook(t, h, bad, webhook.SignBody(testSecret, bad))
+		if status != http.StatusBadRequest {
+			t.Fatalf("status=%d body=%s", status, resp)
+		}
+	})
 }
 
 func firstKey(t *testing.T, body []byte) string {

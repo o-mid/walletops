@@ -37,7 +37,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing auth")
 		return
 	}
-	ev, err := h.store.GetForUser(r.Context(), user.ID, r.PathValue("id"))
+	id := r.PathValue("id")
+	if !httpapi.ValidUUID(id) {
+		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "event id must be a uuid")
+		return
+	}
+	ev, err := h.store.GetForUser(r.Context(), user.ID, id)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "not_found", "event not found")
 		return

@@ -26,10 +26,10 @@ type createRequest struct {
 }
 
 type patchRequest struct {
-	Name      *string          `json:"name"`
-	EventType *string          `json:"event_type"`
-	Threshold optionalFloat64  `json:"threshold"`
-	Enabled   *bool            `json:"enabled"`
+	Name      *string         `json:"name"`
+	EventType *string         `json:"event_type"`
+	Threshold optionalFloat64 `json:"threshold"`
+	Enabled   *bool           `json:"enabled"`
 }
 
 // optionalFloat64 distinguishes omitted vs explicit null.
@@ -116,7 +116,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing auth")
 		return
 	}
-	rule, err := h.store.GetForUser(r.Context(), user.ID, r.PathValue("id"))
+	id := r.PathValue("id")
+	if !httpapi.ValidUUID(id) {
+		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "alert rule id must be a uuid")
+		return
+	}
+	rule, err := h.store.GetForUser(r.Context(), user.ID, id)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "not_found", "alert rule not found")
 		return
@@ -170,7 +175,12 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		in.Threshold = &ptr
 	}
 
-	rule, err := h.store.UpdateForUser(r.Context(), user.ID, r.PathValue("id"), in)
+	id := r.PathValue("id")
+	if !httpapi.ValidUUID(id) {
+		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "alert rule id must be a uuid")
+		return
+	}
+	rule, err := h.store.UpdateForUser(r.Context(), user.ID, id, in)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "not_found", "alert rule not found")
 		return
@@ -188,7 +198,12 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing auth")
 		return
 	}
-	err := h.store.DeleteForUser(r.Context(), user.ID, r.PathValue("id"))
+	id := r.PathValue("id")
+	if !httpapi.ValidUUID(id) {
+		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "alert rule id must be a uuid")
+		return
+	}
+	err := h.store.DeleteForUser(r.Context(), user.ID, id)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "not_found", "alert rule not found")
 		return

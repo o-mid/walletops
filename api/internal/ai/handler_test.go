@@ -59,6 +59,18 @@ func TestSummarizeRejectForeignEvent(t *testing.T) {
 	}
 }
 
+func TestSummarizeRejectMalformedEventID(t *testing.T) {
+	pool := testPool(t)
+	h := newTestServer(t, pool)
+	owner := register(t, h, uniqueEmail("ai-bad-id"))
+	status, body := doJSON(t, h, http.MethodPost, "/v1/ai/summarize", owner.Token, map[string]any{
+		"event_ids": []string{"not-a-uuid"},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+}
+
 func TestSummarizeMax20(t *testing.T) {
 	pool := testPool(t)
 	h := newTestServer(t, pool)

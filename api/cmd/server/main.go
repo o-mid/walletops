@@ -77,7 +77,6 @@ func main() {
 		httpapi.WriteError(w, http.StatusUnauthorized, code, msg)
 	})
 
-
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/health", httpapi.HealthHandler{
 		Pool: pool,
@@ -88,7 +87,6 @@ func main() {
 			return eventStore.QueueStats(ctx)
 		},
 	})
-
 
 	mux.HandleFunc("POST /v1/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /v1/auth/login", authHandler.Login)
@@ -104,9 +102,6 @@ func main() {
 	mux.Handle("GET /v1/events/{id}", requireAuth(http.HandlerFunc(eventsHandler.Get)))
 	mux.Handle("POST /v1/demo/simulate", requireAuth(http.HandlerFunc(demoHandler.Simulate)))
 	mux.Handle("POST /v1/ai/summarize", requireAuth(http.HandlerFunc(aiHandler.Summarize)))
-
-
-
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

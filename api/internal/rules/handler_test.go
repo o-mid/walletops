@@ -90,6 +90,23 @@ func TestAlertRulesCRUD(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed_id_400", func(t *testing.T) {
+		status, body := doJSON(t, h, http.MethodGet, "/v1/alert-rules/not-a-uuid", ownerTok, nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("get malformed status=%d body=%s", status, body)
+		}
+		status, body = doJSON(t, h, http.MethodPatch, "/v1/alert-rules/not-a-uuid", ownerTok, map[string]any{
+			"enabled": false,
+		})
+		if status != http.StatusBadRequest {
+			t.Fatalf("patch malformed status=%d body=%s", status, body)
+		}
+		status, body = doJSON(t, h, http.MethodDelete, "/v1/alert-rules/not-a-uuid", ownerTok, nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("delete malformed status=%d body=%s", status, body)
+		}
+	})
+
 	t.Run("foreign_id_404", func(t *testing.T) {
 		status, body := doJSON(t, h, http.MethodGet, "/v1/alert-rules/"+createdID, otherTok, nil)
 		if status != http.StatusNotFound {

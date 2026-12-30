@@ -59,13 +59,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('balance_drop'), findsOneWidget);
-    expect(find.text('swap_quote'), findsOneWidget);
+    expect(find.text('balance drop'), findsOneWidget);
+    expect(find.text('swap quote'), findsOneWidget);
     expect(find.textContaining('evt_fixture_balance'), findsOneWidget);
     expect(find.textContaining('evt_fixture_swap'), findsOneWidget);
     expect(find.textContaining('120.5 USDC'), findsOneWidget);
     expect(find.byType(StatusChip), findsNWidgets(2));
-    expect(find.text('processed'), findsOneWidget);
-    expect(find.text('pending'), findsOneWidget);
+    expect(find.text('PROCESSED'), findsOneWidget);
+    expect(find.text('PENDING'), findsOneWidget);
   });
 }

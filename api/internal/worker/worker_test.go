@@ -150,6 +150,19 @@ func TestReclaimExpiredProcessingLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Previous runs leave processing rows with the same sentinel received_at.
+	if _, err := pool.Exec(ctx, `
+		UPDATE events
+		SET status = 'processed',
+		    claimed_at = NULL,
+		    processed_at = now()
+		WHERE idempotency_key LIKE 'evt_lease_%'
+		  AND id <> $1
+		  AND status = 'processing'
+	`, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := pool.Exec(ctx, `
 		UPDATE events
 		SET claimed_at = now() - interval '2 minutes',
@@ -165,6 +178,9 @@ func TestReclaimExpiredProcessingLease(t *testing.T) {
 	}
 	if reclaimed.ID != ev.ID {
 		t.Fatalf("reclaimed id=%s want %s", reclaimed.ID, ev.ID)
+	}
+	if err := eventStore.MarkProcessed(ctx, reclaimed.ID, nil); err != nil {
+		t.Fatalf("cleanup reclaim: %v", err)
 	}
 }
 

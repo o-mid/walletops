@@ -55,7 +55,8 @@ class RulesPage extends StatelessWidget {
                         title: 'No alert rules yet',
                         message:
                             'Rules run in the Go worker after claim.\n'
-                            'Seed creates “Demo balance watch” (balance_drop ≤ 150).',
+                            'Run live demo on Events to create “Demo balance watch” '
+                            '(balance_drop, amount ≤ 100).',
                         icon: Icons.rule_outlined,
                         actionLabel: 'New rule',
                         onAction: () => showRuleFormSheet(context),

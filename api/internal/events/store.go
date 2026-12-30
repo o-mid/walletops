@@ -24,6 +24,7 @@ type Event struct {
 	MatchedRuleID  *string         `json:"matched_rule_id"`
 	ReceivedAt     time.Time       `json:"received_at"`
 	ProcessedAt    *time.Time      `json:"processed_at"`
+	OccurredAt     *time.Time      `json:"occurred_at,omitempty"`
 }
 
 type CreateInput struct {
@@ -31,6 +32,7 @@ type CreateInput struct {
 	IdempotencyKey string
 	Type           string
 	Payload        json.RawMessage
+	OccurredAt     *time.Time
 }
 
 type Store struct {
@@ -76,19 +78,22 @@ func (s *Store) SetUserRef(ctx context.Context, userID, userRef string) error {
 func (s *Store) CreatePending(ctx context.Context, in CreateInput) (Event, bool, error) {
 	var e Event
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO events (user_id, idempotency_key, type, payload, status)
-		VALUES ($1, $2, $3, $4, 'pending')
+		INSERT INTO events (user_id, idempotency_key, type, payload, status, occurred_at)
+		VALUES ($1, $2, $3, $4, 'pending', $5)
 		ON CONFLICT (user_id, idempotency_key) DO NOTHING
 		RETURNING id::text, user_id::text, idempotency_key, type, payload, status,
-		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at
-	`, in.UserID, in.IdempotencyKey, in.Type, in.Payload).Scan(
+		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
+	`, in.UserID, in.IdempotencyKey, in.Type, in.Payload, in.OccurredAt).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, getErr := s.GetByIdempotency(ctx, in.UserID, in.IdempotencyKey)
 		if getErr != nil {
 			return Event{}, false, getErr
+		}
+		if existing.Type != in.Type || !payloadEqual(existing.Payload, in.Payload) {
+			return existing, false, ErrIdempotencyConflict
 		}
 		return existing, false, nil
 	}
@@ -102,12 +107,12 @@ func (s *Store) GetByIdempotency(ctx context.Context, userID, key string) (Event
 	var e Event
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 		FROM events
 		WHERE user_id = $1 AND idempotency_key = $2
 	`, userID, key).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -126,7 +131,7 @@ func (s *Store) ListForUser(ctx context.Context, userID, status string) ([]Event
 	if status == "" {
 		rows, err = s.pool.Query(ctx, `
 			SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-			       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+			       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 			FROM events
 			WHERE user_id = $1
 			ORDER BY received_at DESC
@@ -135,7 +140,7 @@ func (s *Store) ListForUser(ctx context.Context, userID, status string) ([]Event
 	} else {
 		rows, err = s.pool.Query(ctx, `
 			SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-			       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+			       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 			FROM events
 			WHERE user_id = $1 AND status = $2
 			ORDER BY received_at DESC
@@ -152,7 +157,7 @@ func (s *Store) ListForUser(ctx context.Context, userID, status string) ([]Event
 		var e Event
 		if err := rows.Scan(
 			&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-			&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+			&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
@@ -167,7 +172,7 @@ func (s *Store) GetForUserIDs(ctx context.Context, userID string, ids []string) 
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 		FROM events
 		WHERE user_id = $1 AND id = ANY($2::uuid[])
 	`, userID, ids)
@@ -181,7 +186,7 @@ func (s *Store) GetForUserIDs(ctx context.Context, userID string, ids []string) 
 		var e Event
 		if err := rows.Scan(
 			&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-			&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+			&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
@@ -194,12 +199,12 @@ func (s *Store) GetForUser(ctx context.Context, userID, id string) (Event, error
 	var e Event
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 		FROM events
 		WHERE id = $1 AND user_id = $2
 	`, id, userID).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -214,12 +219,12 @@ func (s *Store) GetByID(ctx context.Context, id string) (Event, error) {
 	var e Event
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, user_id::text, idempotency_key, type, payload, status,
-		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		       attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 		FROM events
 		WHERE id = $1
 	`, id).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -265,10 +270,10 @@ func (s *Store) ClaimNextWithLease(ctx context.Context, maxAttempts int, lease t
 			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING id::text, user_id::text, idempotency_key, type, payload, status,
-		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 	`, maxAttempts, secs).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -287,10 +292,10 @@ func (s *Store) ClaimByID(ctx context.Context, id string) (Event, error) {
 		    claimed_at = now()
 		WHERE id = $1 AND status IN ('pending', 'failed')
 		RETURNING id::text, user_id::text, idempotency_key, type, payload, status,
-		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 	`, id).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -331,10 +336,10 @@ func (s *Store) MarkAttemptFailed(ctx context.Context, id, lastError string) (Ev
 		    claimed_at = NULL
 		WHERE id = $1 AND status = 'processing'
 		RETURNING id::text, user_id::text, idempotency_key, type, payload, status,
-		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at
+		          attempt_count, last_error, matched_rule_id::text, received_at, processed_at, occurred_at
 	`, id, lastError).Scan(
 		&e.ID, &e.UserID, &e.IdempotencyKey, &e.Type, &e.Payload, &e.Status,
-		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt,
+		&e.AttemptCount, &e.LastError, &e.MatchedRuleID, &e.ReceivedAt, &e.ProcessedAt, &e.OccurredAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound
@@ -390,4 +395,31 @@ func (s *Store) QueueStats(ctx context.Context) (QueueStats, error) {
 	}
 	out.OldestPendingS = &age
 	return out, nil
+}
+
+func payloadEqual(a, b json.RawMessage) bool {
+	var left, right any
+	if err := json.Unmarshal(normalizePayload(a), &left); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(normalizePayload(b), &right); err != nil {
+		return false
+	}
+	return jsonDeepEqual(left, right)
+}
+
+func normalizePayload(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}
+
+func jsonDeepEqual(a, b any) bool {
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return string(ab) == string(bb)
 }

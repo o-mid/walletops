@@ -57,6 +57,12 @@ func (h *Handler) Summarize(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "event_ids max is 20")
 		return
 	}
+	for _, id := range ids {
+		if !httpapi.ValidUUID(id) {
+			httpapi.WriteError(w, http.StatusBadRequest, "validation_error", "event_ids must be uuids")
+			return
+		}
+	}
 
 	evs, err := h.events.GetForUserIDs(r.Context(), user.ID, ids)
 	if err != nil {

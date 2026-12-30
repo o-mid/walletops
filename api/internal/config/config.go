@@ -9,14 +9,14 @@ import (
 )
 
 type Config struct {
-	DatabaseURL       string
-	JWTSecret         string
-	WebhookSecret     string
-	AIProvider        string
-	AIAPIKey          string
-	AIBaseURL         string
-	HTTPAddr          string
-	DemoProcessDelay  time.Duration
+	DatabaseURL      string
+	JWTSecret        string
+	WebhookSecret    string
+	AIProvider       string
+	AIAPIKey         string
+	AIBaseURL        string
+	HTTPAddr         string
+	DemoProcessDelay time.Duration
 }
 
 func Load() (Config, error) {

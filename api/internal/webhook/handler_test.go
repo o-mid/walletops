@@ -53,6 +53,9 @@ func TestWebhookIngest(t *testing.T) {
 		if ev.Status != "pending" || ev.Type != "balance_drop" {
 			t.Fatalf("unexpected event: %+v", ev)
 		}
+		if ev.OccurredAt == nil || ev.OccurredAt.UTC().Format(time.RFC3339) != "2026-07-16T10:00:00Z" {
+			t.Fatalf("occurred_at=%v", ev.OccurredAt)
+		}
 	})
 
 	t.Run("bad_sig", func(t *testing.T) {
@@ -98,6 +101,43 @@ func TestWebhookIngest(t *testing.T) {
 			t.Fatalf("expected 1 stored event for key, got %d", count)
 		}
 	})
+
+	t.Run("idempotency_conflict", func(t *testing.T) {
+		conflictBody := []byte(fmt.Sprintf(`{
+			"idempotency_key": %q,
+			"type": "swap_quote",
+			"user_ref": %q,
+			"payload": {"amount": 9, "asset": "ETH"}
+		}`, firstKey(t, body), userRef))
+		status, resp := postWebhook(t, h, conflictBody, webhook.SignBody(testSecret, conflictBody))
+		if status != http.StatusConflict {
+			t.Fatalf("status=%d body=%s", status, resp)
+		}
+	})
+
+	t.Run("array_payload", func(t *testing.T) {
+		bad := []byte(fmt.Sprintf(`{
+			"idempotency_key": "evt_array_%d",
+			"type": "balance_drop",
+			"user_ref": %q,
+			"payload": ["not","an","object"]
+		}`, time.Now().UnixNano(), userRef))
+		status, resp := postWebhook(t, h, bad, webhook.SignBody(testSecret, bad))
+		if status != http.StatusBadRequest {
+			t.Fatalf("status=%d body=%s", status, resp)
+		}
+	})
+}
+
+func firstKey(t *testing.T, body []byte) string {
+	t.Helper()
+	var req struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	return req.IdempotencyKey
 }
 
 func newTestServer(t *testing.T, pool *pgxpool.Pool, eventStore *events.Store) http.Handler {

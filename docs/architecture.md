@@ -7,7 +7,7 @@ WalletOps Companion is a monorepo: Go API + Postgres worker-in-process, Flutter 
     |  JSON + JWT
     v
 [Go API] ---- auth / rules / events / ai.summarize
-    |---- POST /webhooks/events (HMAC)
+    |---- POST /v1/webhooks/events (HMAC)
     v
 [Postgres]
     ^
@@ -28,7 +28,7 @@ sequenceDiagram
   Partner->>API: POST /v1/webhooks/events + HMAC
   API->>API: Verify signature
   API->>DB: Insert event status=pending (idempotent)
-  API-->>Partner: 202/200 event
+  API-->>Partner: 202 new / 200 replay / 409 conflict
 
   Worker->>DB: Claim pending/failed/stale processing (SKIP LOCKED + lease)
   Worker->>DB: Match alert rules, mark processed/failed

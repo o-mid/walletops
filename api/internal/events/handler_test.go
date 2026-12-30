@@ -46,8 +46,23 @@ func newTestServer(t *testing.T, pool *pgxpool.Pool) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/register", authHandler.Register)
+	mux.Handle("GET /v1/events", requireAuth(http.HandlerFunc(eventsHandler.List)))
 	mux.Handle("GET /v1/events/{id}", requireAuth(http.HandlerFunc(eventsHandler.Get)))
 	return mux
+}
+
+func TestListEventsRejectsUnknownStatus(t *testing.T) {
+	pool := testPool(t)
+	h := newTestServer(t, pool)
+	token := register(t, h, fmt.Sprintf("events-status-%d@walletops.local", time.Now().UnixNano()))
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/events?status=nope", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func testPool(t *testing.T) *pgxpool.Pool {

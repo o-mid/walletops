@@ -1,43 +1,95 @@
 # WalletOps Companion
 
-Personal ops console for **simulated** wallet events. Partners post signed webhooks; Postgres stores them idempotently; a Go worker claims and processes them against alert rules; a Flutter client lists events and can request a schema-checked summary.
+Ops console for **simulated** wallet events. A partner posts an HMAC-signed webhook. The Go API stores the event once per idempotency key. An in-process worker claims the row, retries failures, and matches alert rules. The Flutter client lists events, shows queue health, and can request a schema-checked summary.
 
 No real custody, keys, or on-chain sends.
 
-## Why the backend matters
+## Quickstart
 
-The interview-friendly core is reliability around ingest and jobs:
+These commands were run against this tree with Docker Compose, Go 1.22, and Flutter 3.38.6 on Linux. The Flutter app itself was **not** launched on a device, emulator, or simulator.
 
-| Concern | Behavior |
-|---------|----------|
-| Forged webhooks | HMAC-SHA256 over the raw body (`X-Signature: sha256=<hex>`) |
-| Duplicate delivery | Unique `(user_id, idempotency_key)`; replay returns the same event (`200`) |
-| Concurrent workers | `FOR UPDATE SKIP LOCKED` claim — safe under two pollers |
-| Crash mid-process | `claimed_at` lease; stale `processing` rows become claimable again |
-| Retries | Failed attempts back off (capped at 60s) up to 5 tries |
+```bash
+# API + Postgres
+docker compose up --build -d
+curl -sS http://127.0.0.1:8080/v1/health
+# status=ok, plus worker and queue.by_status
 
-Open `api/internal/webhook/handler_test.go` (`replay`) and `api/internal/worker/worker_test.go` (`TestConcurrentClaimNoDoubleProcess`, `TestReclaimExpiredProcessingLease`).
+# Demo user, user_ref mapping, two signed webhooks
+./scripts/seed_webhooks.sh
+```
+
+Health returned `status=ok`. The seed script registered `demo-user-1@walletops.local`, mapped `user_ref=demo-user-1`, and posted two signed events. A second seed run returned HTTP 200 for those same idempotency keys.
+
+Sign in on the API with the same demo account:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"demo-user-1@walletops.local","password":"ops-secret-1"}'
+```
+
+Mobile (needs a Flutter SDK; not run on a device here):
+
+```bash
+cd mobile
+flutter pub get
+flutter run --dart-define=API_BASE=http://127.0.0.1:8080
+# Android emulator: API_BASE=http://10.0.2.2:8080
+# Physical device on the same LAN: use the host machine's LAN IP, not 127.0.0.1
+```
+
+In the app: sign in as `demo-user-1@walletops.local` / `ops-secret-1`, then **Events → Run live demo**. That path calls `POST /v1/demo/simulate` and creates the **Demo balance watch** rule (`balance_drop`, amount ≤ 100). Partner HMAC ingest stays on `POST /v1/webhooks/events`.
+
+Compose sets `DEMO_PROCESS_DELAY_MS=2500` so a claimed event stays `processing` long enough to see in the UI.
 
 ## Architecture
 
-See [`docs/architecture.md`](docs/architecture.md). Threat notes: [`docs/threat-model.md`](docs/threat-model.md).
-
-```mermaid
-sequenceDiagram
-  participant P as Partner
-  participant A as API
-  participant D as DB
-  participant W as Worker
-  participant M as Mobile
-  P->>A: HMAC webhook
-  A->>D: pending event
-  W->>D: claim + process
-  M->>A: list events / summarize
 ```
+Partner / seed script
+        |  POST /v1/webhooks/events
+        |  X-Signature: sha256=<hmac of raw body>
+        v
+   Go API  ---- JWT ----  Flutter client
+        |  auth, events, alert rules, demo inject, summarize
+        v
+    Postgres
+        ^
+        |  claim / retry / match
+   in-process worker
+```
+
+Ingest path:
+
+1. Reject a missing or invalid HMAC with 401.
+2. Require `idempotency_key`, `type`, `user_ref`, and a JSON object payload.
+3. Map `user_ref` to a user. Unknown refs return 404.
+4. Insert `pending`. A replay of the same key and body returns the original event with 200. The same key with a different type or payload returns 409.
+
+Worker path:
+
+1. Claim one eligible row with `FOR UPDATE SKIP LOCKED`.
+2. Eligible means `pending`, retriable `failed` after backoff, or `processing` whose `claimed_at` lease expired (45s).
+3. Match enabled rules for that user and event type. A rule matches when `threshold` is null, or when payload `amount` is present and `amount <= threshold`.
+4. Mark `processed`, or `failed` and retry up to 5 attempts with backoff capped at 60s.
+
+More detail: [`docs/architecture.md`](docs/architecture.md). Threat notes: [`docs/threat-model.md`](docs/threat-model.md).
+
+## Reliability checks
+
+| Concern | Behavior |
+|---------|----------|
+| Forged webhook | HMAC-SHA256 over the raw body |
+| Duplicate delivery | Unique `(user_id, idempotency_key)`; same body returns the same event |
+| Conflicting replay | Same key, different body → 409 |
+| Concurrent workers | `FOR UPDATE SKIP LOCKED` |
+| Crash mid-process | `claimed_at` lease; stale `processing` rows become claimable |
+| Retry | Failed attempts back off up to 5 tries |
+
+Open `api/internal/webhook/handler_test.go` and `api/internal/worker/worker_test.go`.
 
 ## Env
 
-Copy `.env.example` → `.env` (compose already injects defaults for local):
+Copy `.env.example` to `.env` if you run the API outside Compose. Compose already injects local defaults.
 
 | Var | Purpose |
 |-----|---------|
@@ -47,48 +99,33 @@ Copy `.env.example` → `.env` (compose already injects defaults for local):
 | `AI_PROVIDER` | `mock` (default) or `openai` |
 | `AI_API_KEY` | Required if `openai` |
 | `HTTP_ADDR` | API bind (`:8080`) |
-
-## Demo (< 5 minutes)
-
-```bash
-# 1) API + Postgres
-docker compose up --build -d
-curl -s http://127.0.0.1:8080/v1/health
-# expect status=ok, worker ticks, queue.by_status
-
-# 2) Seed user + two signed events (maps user_ref=demo-user-1)
-./scripts/seed_webhooks.sh
-
-# 3) Optional: create a rule via curl after login from seed output,
-#    or use the mobile app (Events → Rules).
-
-# 4) Mobile
-cd mobile
-fvm flutter pub get
-# Simulator / desktop (API on this machine):
-fvm flutter run --dart-define=API_BASE=http://127.0.0.1:8080
-# Physical iPhone/Android on the same Wi‑Fi — use your Mac LAN IP, not 127.0.0.1:
-#   ipconfig getifaddr en0
-# fvm flutter run --dart-define=API_BASE=http://192.168.x.x:8080
-# Android emulator: API_BASE=http://10.0.2.2:8080
-```
-
-In the app: sign in as `demo-user-1@walletops.local` / `ops-secret-1` → **Events → Run live demo → confirm**. Watch each webhook move **PENDING → PROCESSING → PROCESSED** (compose holds processing ~2.5s so the queue is readable). Open an event for pipeline steps → **Explain**. Check **Rules** for the demo alert rule the worker matches.
-
-`POST /v1/demo/simulate` (auth) inserts fresh pending events for the journey; partner HMAC ingest remains `POST /v1/webhooks/events`.
-
-If iOS install crashes at launch after a Podfile change: `cd mobile/ios && pod install && cd ..` then `fvm flutter clean && fvm flutter run ...`. Clear a stale signing cert with `flutter config --clear-ios-signing-settings`.
+| `DEMO_PROCESS_DELAY_MS` | Hold claimed events in `processing` (Compose uses 2500) |
 
 ## Tests
 
-CI runs the same checks on every pull request (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)): Go tests against Postgres, Flutter analyze + test against a Compose API.
+CI runs Go format, vet, and tests against Postgres, then Flutter analyze and test against a Compose API. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ```bash
-# API (stop api container first if it races the worker)
+# API tests. Stop the api container first so its worker does not claim test rows.
+docker compose stop api
 cd api && DATABASE_URL='postgres://walletops:walletops@localhost:5432/walletops?sslmode=disable' go test ./...
+gofmt -l .
+go vet ./...
 
-# Mobile (API up on :8080 for integration tests)
+# Mobile. API must be up on :8080 for the integration tests in mobile/test.
+docker compose start api
 cd mobile && flutter pub get && flutter analyze && flutter test --dart-define=API_BASE=http://127.0.0.1:8080
 ```
 
 Module path: `github.com/omid/walletops/api`.
+
+## Known limits
+
+- HMAC covers the raw body only. There is no timestamp or nonce, so a captured signed request can be replayed. Idempotency stops a second row; it does not expire the signature.
+- `GET /v1/health` is unauthenticated and reports queue counts for the whole database.
+- Demo passwords and webhook secrets in Compose and `.env.example` are local defaults.
+- `scripts/seed_webhooks.sh` maps `user_ref` with `docker compose exec` into Postgres. There is no public API for that mapping.
+- The worker runs inside the API process. Stopping the API stops claiming.
+- Summaries use the mock provider unless `AI_PROVIDER=openai`. The OpenAI path was not exercised in this pass.
+- The Flutter client was analyzed and tested on Linux. It was not run on iOS, Android, or a physical device here.
+- List endpoints return at most 100 events.

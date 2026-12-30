@@ -73,6 +73,10 @@ func (h *Handler) Ingest(w http.ResponseWriter, r *http.Request) {
 		Type:           eventType,
 		Payload:        payload,
 	})
+	if errors.Is(err, events.ErrIdempotencyConflict) {
+		httpapi.WriteError(w, http.StatusConflict, "idempotency_conflict", "idempotency_key already used with a different body")
+		return
+	}
 	if err != nil {
 		httpapi.WriteError(w, http.StatusInternalServerError, "internal_error", "could not persist event")
 		return

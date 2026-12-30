@@ -98,6 +98,30 @@ func TestWebhookIngest(t *testing.T) {
 			t.Fatalf("expected 1 stored event for key, got %d", count)
 		}
 	})
+
+	t.Run("idempotency_conflict", func(t *testing.T) {
+		conflictBody := []byte(fmt.Sprintf(`{
+			"idempotency_key": %q,
+			"type": "swap_quote",
+			"user_ref": %q,
+			"payload": {"amount": 9, "asset": "ETH"}
+		}`, firstKey(t, body), userRef))
+		status, resp := postWebhook(t, h, conflictBody, webhook.SignBody(testSecret, conflictBody))
+		if status != http.StatusConflict {
+			t.Fatalf("status=%d body=%s", status, resp)
+		}
+	})
+}
+
+func firstKey(t *testing.T, body []byte) string {
+	t.Helper()
+	var req struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	return req.IdempotencyKey
 }
 
 func newTestServer(t *testing.T, pool *pgxpool.Pool, eventStore *events.Store) http.Handler {

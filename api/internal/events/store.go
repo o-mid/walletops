@@ -90,6 +90,9 @@ func (s *Store) CreatePending(ctx context.Context, in CreateInput) (Event, bool,
 		if getErr != nil {
 			return Event{}, false, getErr
 		}
+		if existing.Type != in.Type || !payloadEqual(existing.Payload, in.Payload) {
+			return existing, false, ErrIdempotencyConflict
+		}
 		return existing, false, nil
 	}
 	if err != nil {
@@ -390,4 +393,31 @@ func (s *Store) QueueStats(ctx context.Context) (QueueStats, error) {
 	}
 	out.OldestPendingS = &age
 	return out, nil
+}
+
+func payloadEqual(a, b json.RawMessage) bool {
+	var left, right any
+	if err := json.Unmarshal(normalizePayload(a), &left); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(normalizePayload(b), &right); err != nil {
+		return false
+	}
+	return jsonDeepEqual(left, right)
+}
+
+func normalizePayload(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}
+
+func jsonDeepEqual(a, b any) bool {
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return string(ab) == string(bb)
 }

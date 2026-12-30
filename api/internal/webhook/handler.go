@@ -76,6 +76,7 @@ func (h *Handler) Ingest(w http.ResponseWriter, r *http.Request) {
 		IdempotencyKey: key,
 		Type:           eventType,
 		Payload:        payload,
+		OccurredAt:     req.OccurredAt,
 	})
 	if errors.Is(err, events.ErrIdempotencyConflict) {
 		httpapi.WriteError(w, http.StatusConflict, "idempotency_conflict", "idempotency_key already used with a different body")

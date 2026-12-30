@@ -53,6 +53,9 @@ func TestWebhookIngest(t *testing.T) {
 		if ev.Status != "pending" || ev.Type != "balance_drop" {
 			t.Fatalf("unexpected event: %+v", ev)
 		}
+		if ev.OccurredAt == nil || ev.OccurredAt.UTC().Format(time.RFC3339) != "2026-07-16T10:00:00Z" {
+			t.Fatalf("occurred_at=%v", ev.OccurredAt)
+		}
 	})
 
 	t.Run("bad_sig", func(t *testing.T) {
